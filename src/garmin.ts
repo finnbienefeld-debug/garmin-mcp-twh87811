@@ -54,22 +54,31 @@ async function bearerToken(env: Env, forceRefresh = false): Promise<string> {
 
 export type Query = Record<string, string | number | undefined>;
 
-/** GET a Personal API path and return parsed JSON (null for an empty body). */
-export async function garminGet(env: Env, path: string, query: Query = {}): Promise<unknown> {
+async function garminFetch(env: Env, path: string, query: Query, accept: string): Promise<Response> {
   const url = new URL(BASE_URL + path);
   for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, String(v));
 
   let token = await bearerToken(env);
-  let res = await fetch(url, { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } });
+  let res = await fetch(url, { headers: { Accept: accept, Authorization: `Bearer ${token}` } });
   if (res.status === 401) {
     // Token revoked or expired early: get a fresh one and retry once.
     token = await bearerToken(env, true);
-    res = await fetch(url, { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } });
+    res = await fetch(url, { headers: { Accept: accept, Authorization: `Bearer ${token}` } });
   }
   if (!res.ok) {
     const body = (await res.text()).slice(0, 300);
     throw new GarminError(res.status, `Garmin API ${res.status} for ${url.pathname}: ${body}`);
   }
-  const text = await res.text();
+  return res;
+}
+
+/** GET a Personal API path and return parsed JSON (null for an empty body). */
+export async function garminGet(env: Env, path: string, query: Query = {}): Promise<unknown> {
+  const text = await (await garminFetch(env, path, query, "application/json")).text();
   return text ? JSON.parse(text) : null;
+}
+
+/** GET a Personal API path and return the raw bytes, for activity files. */
+export async function garminGetBytes(env: Env, path: string): Promise<Uint8Array> {
+  return new Uint8Array(await (await garminFetch(env, path, {}, "application/zip, application/x-zip-compressed, application/octet-stream")).arrayBuffer());
 }

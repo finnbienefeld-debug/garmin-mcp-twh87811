@@ -3,7 +3,8 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { z } from "zod";
 import type { Env, Props } from "./env";
 import { allowedLogin } from "./env";
-import { garminGet, GarminError, type Query } from "./garmin";
+import { strengthSession, unzipFit } from "./fit";
+import { garminGet, garminGetBytes, GarminError, type Query } from "./garmin";
 import { chunkRange, daySpan, MAX_CHUNK_DAYS, MAX_RANGE_DAYS, mergeChunks } from "./ranges";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
@@ -135,6 +136,23 @@ function buildServer(env: Env): McpServer {
 
   tool("get_activity_workouts", "Sets and reps logged for a strength workout activity.", { activityId: z.union([z.number().int(), z.string().regex(/^\d+$/)]) },
     (a) => [`/activity-service/activity/${a.activityId}/workouts`]);
+
+  server.registerTool(
+    "get_strength_sets",
+    {
+      description: "Every set of one recorded strength session, in order, from the watch's original file: exercise as the watch guessed it, reps, weight in kg, seconds of work, rest after the set, and heart rate during the set and the rest. Also the heart rate through the session, one point every 10 seconds. Edits made later in Garmin Connect are not included.",
+      inputSchema: { activityId: z.union([z.number().int(), z.string().regex(/^\d+$/)]) },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ activityId }) => {
+      try {
+        const file = await unzipFit(await garminGetBytes(env, `/download-service/files/activity/${activityId}`));
+        return { content: [{ type: "text" as const, text: JSON.stringify({ activityId: String(activityId), ...strengthSession(file) }) }] };
+      } catch (err) {
+        return failure(err);
+      }
+    },
+  );
 
   tool("list_activity_types", "Activity type keys and their parents, for filtering search_activities.", {},
     () => ["/activity-service/activity/activityTypes/simple"]);
